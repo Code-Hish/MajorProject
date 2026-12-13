@@ -14,6 +14,7 @@
 \usepackage{pgfplots}
 \usepackage{caption}
 \usepackage{titlesec}
+\usepackage{tabularx}
 \titlespacing*{\section}
 {0pt}{12pt}{6pt}
 \titlespacing*{\subsection}
@@ -24,6 +25,7 @@
 \setlength{\textfloatsep}{12pt plus 2pt minus 2pt}
 \setlength{\intextsep}{10pt plus 2pt minus 2pt}
 \setlength{\floatsep}{10pt plus 2pt minus 2pt}
+\setlength{\emergencystretch}{1em}
 \usetikzlibrary{shapes.geometric,arrows.meta,positioning,fit,calc}
 
 % Submission version: publication metadata is supplied by ELCVIA after acceptance.
@@ -59,7 +61,7 @@
 \hrulefill
 
 \begin{abstract}
-Touchless human--computer interaction enables direct control of digital content through physical movement. This paper presents AirSketch, a real-time gesture-based virtual drawing system developed using Python, OpenCV, MediaPipe and NumPy. A standard webcam captures hand movements, while MediaPipe detects hand landmarks and uses the index fingertip as the interaction point. A distance-based pinch gesture activates drawing and shape creation, while a five-sample moving average reduces cursor jitter. The system supports freehand drawing, erasing, geometric shapes, color selection, brush-size control and canvas clearing. AirSketch uses a lightweight, deterministic approach without requiring depth cameras, gloves, or trained gesture classifiers. The paper discusses its architecture, interaction model, rendering process, implementation and functional evaluation, along with limitations such as sensitivity to lighting and camera quality, single-hand operation and limited gesture vocabulary.
+Touchless human--computer interaction can enable direct manipulation of digital content without a physical pointing device. This paper presents AirSketch, a webcam-based virtual drawing application implemented using Python, OpenCV, MediaPipe and NumPy. MediaPipe detects 21 hand landmarks, with the index fingertip serving as the pointer. A fixed Euclidean-distance threshold between the index- and middle-finger tips determines a binary pinch state, while a five-sample moving average smooths pointer coordinates. The interaction model supports freehand drawing, erasing, geometric shapes, color selection, brush-size adjustment and canvas clearing. The paper details the system pipeline and reports pinch-state evaluation over 2,597 labelled samples from eight runs, obtaining 96.69\% accuracy, 96.48\% precision, 95.78\% recall and a 96.13\% F1-score. These results concern pinch-state classification under the reported test conditions; they do not constitute a cross-system benchmark or a user study. Limitations include the fixed pixel threshold, single-hand operation and sensitivity to camera and lighting conditions.
 \end{abstract}
 
 \noindent{\em Key Words}:
@@ -69,17 +71,87 @@ hand gesture recognition, human--computer interaction, MediaPipe, OpenCV, virtua
 
 \section{Introduction}
 
-Human--computer interaction has increasingly incorporated natural input modalities that reduce dependence on traditional devices such as keyboards, mice, styluses and touchscreens. Hand gestures are particularly useful because they can express pointing, selection, movement and manipulation without requiring a physical controller. Research in this area includes skeleton-based gesture recognition, air-writing, virtual painting, assistive interfaces, sign-language recognition and sensor-based interaction.
+Hand gestures provide a natural means of pointing, selecting and manipulating digital content without a physical controller. Camera-based interaction is attractive for low-cost applications because it can avoid wearable sensors and dedicated depth hardware. A practical drawing interface must nevertheless convert detected hand motion into stable commands and distinguish intentional drawing from ordinary pointer movement.
 
-The sensing modality has a substantial influence on the design of a gesture-controlled system. AO-Finger introduced a wrist-worn acoustic-optic sensing system for fine-grained finger gesture recognition by combining acoustic and optical measurements and evaluating gestures including Flick, None, Pinch and Tap \cite{ao_finger}. Its results demonstrate the usefulness of specialized sensing hardware for detailed finger interaction. In contrast, OMG-Bench addresses online micro hand gestures using skeleton-based representations and provides a benchmark for evaluating subtle hand movements \cite{omgbench}. Air-writing research has also explored webcam-based fingertip tracking and handwriting recognition using OpenCV and MediaPipe \cite{airwriting}. Air Canvas Hand Tracking demonstrates the use of camera-based hand tracking for virtual drawing and interaction \cite{swathi}. A multimodal depth-aware system by Mahmud et al. investigates dynamic gesture recognition using depth and skeletal information, illustrating the potential of richer multimodal inputs \cite{mahmud}.
+Existing systems address different aspects of gesture interaction. AO-Finger uses wrist-worn acoustic--optic sensing for fine-grained finger gestures, including pinch-related actions \cite{ao_finger}, while OMG-Bench supports research on online skeleton-based micro-gesture recognition \cite{omgbench}. Vision-based studies examine image-processing and feature-extraction methods \cite{sharma}, review computer-vision gesture recognition for human--robot interaction \cite{qi2024}, and investigate depth-aware dynamic recognition \cite{mahmud}. MediaPipe-based applications demonstrate fingertip tracking for air-writing and virtual painting \cite{airwriting,swathi,vasavi,virtualwrite,virtualpainting}. Other work applies learned temporal representations to sign-language or dynamic gesture recognition \cite{anithadevi2025,moreira2026}. Generative AirSketch instead focuses on transforming hand motion into sketches, rather than directly controlling a drawing interface \cite{generative_airsketch}.
 
-Other computer-vision approaches have examined feature extraction and machine-learning methods for hand gesture recognition. Sharma et al. investigate image-processing and feature-extraction techniques for gesture classification using conventional machine-learning models \cite{sharma}. Qi et al. provide a review of computer-vision-based hand gesture recognition for human--robot interaction and discuss the broader challenges associated with gesture perception and interaction \cite{qi2024}. Morajkar et al. combine hand gesture and voice interaction for computer control, demonstrating the application of gesture recognition to assistive interfaces \cite{morajkar}. Anithadevi et al. combine MediaPipe with an LSTM-based architecture for dynamic sign-language recognition, demonstrating how landmark sequences can be used as input to temporal learning models \cite{anithadevi2025}. Software-oriented research also highlights the importance of reliability in machine-learning systems implemented using JavaScript-based frameworks \cite{quan}.
+These systems differ in sensing hardware, target tasks, gesture definitions, datasets and evaluation protocols; their reported results are therefore not directly interchangeable. AirSketch focuses on the application-level problem of converting fingertip motion from an ordinary RGB webcam into predictable drawing commands. It combines MediaPipe landmarks with deterministic interaction rules: the index fingertip controls the pointer, the distance between the index- and middle-finger tips determines a binary pinch state, and a five-sample moving average smooths pointer coordinates. The selected tool interprets the active movement as a freehand stroke, erasing action or geometric-shape operation. Toolbar controls provide tool and color selection, brush-size adjustment and canvas clearing.
 
-Virtual drawing systems provide a more application-specific use case for hand tracking. Vasavi et al. present a virtual painting system based on hand gestures and MediaPipe, demonstrating that fingertip tracking can be used to replace physical drawing input \cite{vasavi}. Dynamic gesture recognition using spatiotemporal representations has also been explored for LIBRAS gesture recognition, where MediaPipe landmarks are arranged into temporal representations and classified using a convolutional neural network \cite{moreira2026}. AirSketch: Generative Motion to Sketch addresses a different problem in which noisy hand-motion representations are transformed into visually coherent sketches using a learned generative approach \cite{generative_airsketch}. A gesture-based Virtual Write and Clear application similarly uses MediaPipe and OpenCV to provide drawing, color selection and erasing through hand interaction \cite{virtualwrite}. Virtual Hand Gesture Painting investigates a MediaPipe and OpenCV-based virtual painting interface in which hand movements are converted into digital drawing operations \cite{virtualpainting}.
+The contribution is an integrated, inspectable webcam-based drawing workflow rather than a new landmark detector or learned recognition architecture. The paper makes the following contributions:
+\begin{itemize}
+    \item It describes a complete frame-based interaction pipeline that connects webcam acquisition, hand-landmark extraction, fingertip smoothing, pinch-state interpretation and drawing operations.
+    \item It presents a deterministic press--move--release interaction model that separates pointer movement from drawing activation and supports both continuous strokes and preview-based geometric tools.
+    \item It reports a binary pinch-detection evaluation over 2,597 labelled samples from eight runs, including aggregate confusion-matrix counts and run-level metrics under the reported normal- and dim-lighting conditions.
+\end{itemize}
 
-Although these systems demonstrate the feasibility of gesture-controlled interaction, their objectives, sensing modalities, datasets, gesture vocabularies and evaluation protocols differ. AirSketch focuses on a lightweight application-level interaction model in which a standard RGB webcam supplies hand landmarks and deterministic geometric rules convert those landmarks into drawing commands. Rather than training a new gesture classifier, AirSketch uses the relative distance between the index and middle fingertips to determine a pinch state.
+\subsection{Positioning with Respect to Related Systems}
+Table~\ref{tab:related_work} summarizes the broad methodological distinctions among representative studies cited above. The table is intended as a qualitative positioning of the cited work, not as a ranking: the studies use different tasks and evaluation protocols, so their reported performance cannot be compared as if measured on a common benchmark.
 
-The objective is therefore not to propose a new hand-tracking model or claim superiority over existing gesture-recognition systems. Instead, the objective is to demonstrate how established hand-landmark detection can be integrated with simple geometric interaction rules to create a practical and interpretable virtual drawing system.
+
+\begin{table}[!htbp]
+\centering
+\scriptsize
+\renewcommand{\arraystretch}{1.2}
+\setlength{\tabcolsep}{4pt}
+\begin{tabularx}{\textwidth}{
+    >{\raggedright\arraybackslash}p{2.1cm}
+    >{\raggedright\arraybackslash}X
+    >{\raggedright\arraybackslash}X
+    >{\raggedright\arraybackslash}X
+}
+\toprule
+\textbf{Study} & \textbf{Input / sensing} & \textbf{Main approach} & \textbf{Relation to AirSketch} \\
+\midrule
+
+AO-Finger \cite{ao_finger}
+& Wrist-worn acoustic--optic sensors
+& Fine-grained finger-gesture recognition
+& Sensor-based alternative; not a webcam drawing interface. \\
+
+OMG-Bench \cite{omgbench}
+& Hand-skeleton representations
+& Online micro-gesture benchmark
+& Focuses on subtle gesture recognition rather than drawing-tool interaction. \\
+
+Mahmud et al. \cite{mahmud}
+& Depth and skeletal information
+& Multimodal dynamic-gesture recognition
+& Uses richer sensing input than the RGB-webcam pipeline. \\
+
+Sharma et al. \cite{sharma}
+& Hand images
+& Image processing and feature extraction
+& Represents vision-based gesture recognition rather than application-level drawing. \\
+
+MediaPipe-based drawing systems \cite{airwriting,swathi,vasavi,virtualwrite,virtualpainting}
+& RGB camera and hand landmarks
+& Fingertip tracking and gesture-driven drawing or painting
+& Closest application family; AirSketch combines pinch activation, pointer smoothing and multiple drawing tools. \\
+
+Temporal landmark models \cite{anithadevi2025,moreira2026}
+& Sequences of hand landmarks
+& Recurrent or spatiotemporal learned recognition
+& Support richer temporal gesture vocabularies, whereas AirSketch uses deterministic geometric rules. \\
+
+Generative AirSketch \cite{generative_airsketch}
+& Hand-motion representations
+& Generative motion-to-sketch synthesis
+& Focuses on sketch generation rather than direct real-time canvas manipulation. \\
+
+\textbf{AirSketch (this work)}
+& RGB webcam and MediaPipe landmarks
+& Fingertip pointer, fixed-distance pinch rule and moving-average smoothing
+& Integrates pointer control, pinch activation, drawing primitives and toolbar interaction. \\
+
+\bottomrule
+\end{tabularx}
+
+\caption{Qualitative positioning of AirSketch against representative related approaches. The comparison describes methodological differences and does not imply a common-benchmark performance comparison.}
+\label{tab:related_work}
+\end{table}
+
+\subsection{Research Gap and Design Rationale}
+The reviewed work establishes the relevance of hand tracking, but gesture-classification results alone do not demonstrate how a detected hand can serve as a stable pointer or how drawing activation can be separated from pointer movement. AirSketch addresses this interaction layer through a continuous fingertip coordinate and a separate binary pinch state; the selected tool determines how active movement is rendered. This interpretable design uses a fixed 70-pixel threshold in the 1280 $\times$ 720 processing space, which may be affected by hand size, camera distance and landmark variation. The evaluation reported here concerns pinch-state decisions under the tested conditions and does not establish superiority over systems evaluated using different protocols.
 
 \section{System Design and Methodology}
 
@@ -96,8 +168,8 @@ As illustrated in Fig.~\ref{fig:architecture}, AirSketch follows a continuous fr
 \begin{figure}[!t]
     \centering
     \includegraphics[
-        width=0.72\textwidth,
-        height=0.60\textheight,
+        width=0.85\textwidth,
+        height=0.73\textheight,
     ]{airsketch_flowchart.jpg}
     \caption{Flowchart illustrating the overall processing
     and interaction workflow of the AirSketch system.}
@@ -192,7 +264,7 @@ Geometric tools use OpenCV primitives directly. A rectangle is specified by the 
 Both outline and filled versions of rectangles and circles are available. The brush thickness is shared across drawing primitives and can take one of ten values from 5 to 50 pixels in increments of 5 pixels.
 
 \subsection{User Interface and Control Layer}
-The interface is drawn directly onto the camera frame using OpenCV. A toolbar occupies the upper part of the 1280 by 720 display, with a configured height of 82 pixels. The toolbar contains the AirSketch title, twelve color choices, eight tool buttons and brush-size controls. Tool icons are loaded from PNG assets stored inside the project repository.
+The interface is drawn directly onto the camera frame using OpenCV. A toolbar occupies the upper part of the 1280 by 720 display, with a configured height of 90 pixels. The toolbar contains the AirSketch title, twelve color choices, eight tool buttons and brush-size controls. Tool icons are loaded from PNG assets stored inside the project repository.
 
 The eight available tools are brush, eraser, rectangle, circle, line, filled rectangle, filled circle and clear canvas. Selecting a color changes the current drawing color. The brush-size section provides decrement and increment buttons and constrains the selected size to the predefined ten-value list. The clear operation replaces the persistent canvas with a new zero-valued image and resets relevant drawing state.
 
@@ -262,46 +334,56 @@ Pointer on clear & Clear button bounds & Reset persistent canvas\\
 
 \section{Results}
 
-\begin{figure}[!t]
+\subsection{Experimental Setup and Data Collection}
+
+The pinch-detection mechanism of AirSketch was evaluated using a custom Python-based frame-level evaluation module. The evaluation was conducted by the project members across eight separate testing runs. The first four runs were conducted under normal lighting conditions, while the remaining four runs were conducted under dim lighting conditions. Slow and fast finger movements were included during testing to examine pinch detection under different movement speeds.
+
+Ground-truth labels were assigned manually through keyboard input during the evaluation. The label 1 represented an actual pinch gesture, whereas 0 represented an actual no-pinch gesture. The predicted state was obtained from the pinch-detection mechanism implemented in AirSketch. This allowed the manually assigned gesture state to be compared with the system prediction for each recorded sample.
+
+The evaluation module recorded one sample for every three video frames, provided that a ground-truth label was active and a hand was detected in the frame. Each accepted record contained a timestamp, the actual gesture label, the predicted gesture label and the measured distance between the index- and middle-fingertip landmarks. The records were stored in a CSV file for subsequent analysis.
+
+Across the eight testing runs, a total of 2,597 frame-level samples were collected. These samples were used to construct an aggregate confusion matrix containing true positives, true negatives, false positives and false negatives. Accuracy, precision, recall, F1-score, false-positive rate and false-negative rate were calculated to assess the classification performance of the pinch-detection mechanism. Since samples were collected at intervals from a continuous video stream, they represent frame-level observations and should not be interpreted as necessarily independent gesture instances.
+
+\subsection{Visual Output Evaluation}
+
+
+\begin{figure}[H]
     \centering
 
-    \includegraphics[
-        width=0.66\textwidth,
-        height=0.25\textheight,
-        keepaspectratio
-    ]{drawing_output.jpg}
-    
-    \centerline{\footnotesize (a) Drawing and shape creation}
-    
-    \vspace{0.15cm}
-    
-    \includegraphics[
-        width=0.66\textwidth,
-        height=0.25\textheight,
-        keepaspectratio
-    ]{interaction_output.jpg}
-    
-    \centerline{\footnotesize (b) Hand-based canvas interaction}
+    \begin{minipage}{0.48\textwidth}
+        \centering
+        \includegraphics[
+            width=\linewidth,
+            height=0.25\textheight,
+            keepaspectratio
+        ]{drawing_output.jpg}
+
+        \footnotesize (a) Drawing and shape creation
+    \end{minipage}
+    \hfill
+    \begin{minipage}{0.48\textwidth}
+        \centering
+        \includegraphics[
+            width=\linewidth,
+            height=0.25\textheight,
+            keepaspectratio
+        ]{interaction_output.jpg}
+
+        \footnotesize (b) Hand-based canvas interaction
+    \end{minipage}
 
     \caption{Representative AirSketch outputs demonstrating (a) freehand drawing, line and geometric shape creation with hand landmark tracking and (b) hand-based interaction with previously drawn content directly over the live video feed.}
     \label{fig:airsketch_outputs}
 \end{figure}
 
-\subsection{Visual Output Evaluation}
 
 Representative outputs of the AirSketch system are shown in Fig.~\ref{fig:airsketch_outputs}. The first output demonstrates the main drawing interface during operation. The webcam captures the user's hand while MediaPipe landmarks are displayed over the detected hand. The index fingertip is used as the primary interaction point for controlling drawing operations.
 
-The output demonstrates multiple drawing capabilities within a single interaction session. Freehand strokes, a straight line and geometric shapes are visible directly over the live video feed. The interface also provides controls for brush, eraser, line, rectangle, circle, filled rectangle, filled circle, color selection, canvas clearing and brush-size adjustment. In the shown example, the circle tool is highlighted, demonstrating that the hand-based pointer can also be used to interact with the toolbar.
-
-The second output demonstrates continued hand-based interaction with content already drawn on the video feed. The detected hand landmarks remain visible while the fingertip is positioned over the displayed drawing. This demonstrates that the landmark-tracking mechanism remains active while interacting with previously created visual content.
-
-The displayed outputs provide functional evidence that the implemented perception and interaction pipeline can translate hand movement into drawing operations using a conventional RGB webcam. Unlike a separate black or blank drawing canvas, the current implementation renders the drawing content directly onto the live video frame.
+The outputs show freehand strokes, a line and geometric shapes rendered directly over the live video feed. The toolbar provides brush, eraser, line, rectangle, circle, filled-shape, color, clear-canvas and brush-size controls. The second output shows that hand landmarks remain visible while the user points to previously drawn content. Together, the examples provide functional evidence that the webcam-based pipeline supports drawing and toolbar interaction in the live camera view.
 
 \subsection{Observed Interaction Characteristics}
 
-The application performs hand tracking and drawing within the same frame-processing loop, enabling continuous interaction. A five-sample moving-average filter reduces fingertip coordinate variations before they reach the drawing functions. Freehand strokes are rendered incrementally using consecutive fingertip positions, while geometric shapes are displayed as temporary previews and committed to the canvas when the interaction ends.
-
-The interaction model separates pointer movement from drawing activation through pinch-based control. Users can move the fingertip without drawing when the pinch is inactive and initiate drawing when it becomes active. The toolbar supports tool and color selection through a configured interaction region, while a debounce mechanism prevents repeated UI selections. Hand-landmark visualization provides immediate feedback by displaying the tracked hand and fingertip over the live camera feed.
+The pinch state separates pointer movement from drawing activation: the user can move the fingertip without drawing and initiate an operation by pinching. Freehand strokes are extended incrementally, whereas geometric tools display a temporary preview and commit the shape when the pinch is released. The five-sample moving average reduces coordinate fluctuations, and the toolbar debounce mechanism helps prevent repeated UI selections.
 
 \subsection{Discussion}
 
@@ -323,22 +405,9 @@ movement speed and evaluation conditions.
 \renewcommand{\arraystretch}{1.4}
 \setlength{\tabcolsep}{5pt}
 
-\begin{tabular}{lcc}
-\toprule
-\multicolumn{3}{c}{\textbf{Aggregate Confusion Matrix}} \\
-\midrule
-\textbf{Actual / Predicted} & \textbf{No Pinch} & \textbf{Pinch} \\
-\midrule
-No Pinch & 1443 & 39 \\
-Pinch    & 47   & 1068 \\
-\bottomrule
-\end{tabular}
-
-\vspace{0.35cm}
-
 \begin{tabular}{lc}
 \toprule
-\multicolumn{2}{c}{\textbf{Evaluation Metrics}} \\
+\multicolumn{2}{c}{\textbf{Aggregate Evaluation Metrics}} \\
 \midrule
 \textbf{Metric} & \textbf{Value} \\
 \midrule
@@ -352,7 +421,7 @@ FNR       & 4.22\% \\
 \bottomrule
 \end{tabular}
 
-\captionof{table}{Aggregate Pinch-Detection Evaluation}
+\captionof{table}{Aggregate Pinch-Detection Metrics}
 \label{tab:evaluation_report}
 \end{minipage}
 \hfill
@@ -408,7 +477,7 @@ at (3.0,-0.35) {\textbf{1068}};
 
 
 
-\begin{table*}[!t]
+\begin{table}[H]
 \centering
 
 \renewcommand{\arraystretch}{1.25}
@@ -441,10 +510,10 @@ at (3.0,-0.35) {\textbf{1068}};
 \caption{Individual Performance Metrics Across Eight
 AirSketch Evaluation Runs Under Normal and Dim Lighting Conditions}
 \label{tab:eight_test_results}
-\end{table*}
+\end{table}
 
 
-\begin{figure}[!t]
+\begin{figure}[H]
 \centering
 
 \begin{tikzpicture}
@@ -523,57 +592,13 @@ evaluation runs. }
 
 \end{figure}
 
+Table~\ref{tab:eight_test_results} and Fig.~\ref{fig:eight_test_comparison} summarize the run-level metrics. Test 5 recorded the lowest recall (87.50\%), while Test 7 recorded the lowest precision (88.05\%). These variations show why run-level results are useful alongside aggregate metrics.
 
-
-Table~\ref{tab:eight_test_results} presents the individual
-evaluation results obtained from the eight test runs,
-while Fig.~\ref{fig:eight_test_comparison} provides
-a graphical comparison of their accuracy, precision,
-recall and F1-score.
-
-The results demonstrate variations in classification
-performance across the evaluation runs.
-
-Test 5 recorded the lowest recall of 87.50\%, while
-Test 7 recorded the lowest precision of 88.05\%.
-These observations highlight the importance of
-evaluating the system across multiple independent
-runs rather than relying solely on aggregate
-performance metrics.
-
-The evaluation consisted of eight independent runs,
-with the first four conducted under normal lighting
-conditions and the remaining four under dim lighting
-conditions. The runs incorporated variations in
-finger movement speed, including slow and fast
-movements. Each run used separate samples to assess
-the consistency and reliability of the pinch detection
-mechanism across different evaluation conditions.
-
-
-
-
+The evaluation characterizes binary pinch-state decisions, not drawing quality, end-to-end latency or usability. Exact illuminance levels and per-run pinch-class counts were not available, limiting experimental replication. The eight runs therefore provide evidence only under the conditions tested and do not establish performance across all users, cameras or environments.
 
 \subsubsection{Confusion Matrix and Evaluation Metrics}
 
-The performance of the AirSketch pinch detection system
-was evaluated using a binary classification approach,
-where pinch and no-pinch states were considered the
-positive and negative classes, respectively.
-
-The individual confusion matrices obtained from the
-eight evaluation runs were aggregated to construct
-a combined confusion matrix representing the overall
-classification performance of the system. The total
-evaluation comprised 2,597 samples.
-
-The aggregated confusion matrix is presented in
-Fig.~\ref{fig:confusion_matrix}. It consists of
-1,443 True Negatives (TN), 1,068 True Positives (TP),
-39 False Positives (FP) and 47 False Negatives (FN).
-
-The evaluation metrics were calculated using the
-following equations.
+Pinch and no-pinch were treated as the positive and negative classes, respectively. The eight run-level confusion matrices were aggregated across 2,597 samples. Figure~\ref{fig:confusion_matrix} shows 1,443 true negatives (TN), 1,068 true positives (TP), 39 false positives (FP) and 47 false negatives (FN). The standard binary-classification metrics were calculated as follows.
 
 \begin{equation}
 \text{Accuracy} =
@@ -619,74 +644,13 @@ as pinch and FN represents pinch samples incorrectly
 classified as no-pinch.
 
 
-\begin{figure}[!htbp]
-\centering
-\begin{tikzpicture}
-\begin{axis}[
-    ybar,
-    bar width=14pt,
-    width=0.88\columnwidth,
-    height=4.9cm,
-    ymin=0,
-    ymax=110,
-    ylabel={Percentage (\%)},
-    symbolic x coords={Accuracy,Precision,Recall,F1-score},
-    xtick=data,
-    x tick label style={
-        rotate=25,
-        anchor=east,
-        font=\small
-    },
-    nodes near coords,
-    nodes near coords align={vertical},
-    nodes near coords style={font=\scriptsize},
-    enlarge x limits=0.15,
-    grid=major,
-    legend style={
-        at={(0.5,1.02)},
-        anchor=south,
-        legend columns=2,
-        font=\small,
-        draw=none
-    },
-    legend cell align=left
-]
-
-% AO-Finger (Left Bar)
-\addplot[
-    fill=gray!45,
-    draw=black
-] coordinates {
-    (Accuracy,92.00)
-    (Precision,84.69)
-    (Recall,83.00)
-    (F1-score,83.84)
-};
-
-% AirSketch (Right Bar)
-\addplot[
-    fill=blue!45,
-    draw=blue
-] coordinates {
-    (Accuracy,96.69)
-    (Precision,96.48)
-    (Recall,95.78)
-    (F1-score,96.13)
-};
-
-\legend{AO-Finger,AirSketch}
-
-\end{axis}
-\end{tikzpicture}
-\caption{Comparative evaluation of AO-Finger and AirSketch
-for binary pinch detection. AO-Finger metrics are derived
-from its published confusion matrix.}
-\label{fig:metrics}
-\end{figure}
+% The previous cross-study bar chart has been removed because AO-Finger
+% and AirSketch were not evaluated under a common dataset or protocol.
 
 
 
-Across the eight runs, AirSketch correctly classified 2,511 of 2,597 samples, with 1,443 true negatives and 1,068 true positives. The remaining 86 samples comprised 39 false positives and 47 false negatives. The 2.63\% false-positive rate is relevant because an incorrect pinch activation may initiate an unintended drawing or shape operation, while the 4.22\% false-negative rate represents missed pinch actions. The run-level results also show that Test 5 had the lowest recall (87.50\%) and Test 7 the lowest precision (88.05\%).
+
+Overall, 2,511 of the 2,597 samples were classified correctly. The 2.63\% false-positive rate represents unintended pinch activations, while the 4.22\% false-negative rate represents missed pinch actions.
 
 AO-Finger reported a pinch precision of 83\%
 in its sample-level evaluation, whereas AirSketch
@@ -728,20 +692,7 @@ The system also relies on geometric landmark-based rules rather than a learned g
 
 This paper presented AirSketch, a real-time webcam-based virtual drawing and control system. The system uses MediaPipe's 21-point hand representation to obtain fingertip coordinates, uses the index fingertip as a virtual pointer and determines the primary interaction state using the Euclidean distance between the index and middle fingertips.
 
-A frame-level evaluation across eight independent runs,
-comprising 2,597 labeled samples, produced 96.69\%
-accuracy, 96.48\% precision, 95.78\% recall and
-96.13\% F1-score.
-The aggregate confusion matrix contained 1,068 true
-positives, 1,443 true negatives, 39 false positives,
-and 47 false negatives across 2,597 evaluation samples.
-These results indicate that the system correctly
-classified 2,511 samples, while 86 samples were
-incorrectly classified. The observed errors consisted
-of both false-positive and false-negative predictions.
-
-
-A comparison with AO-Finger showed that AirSketch achieved higher reported pinch precision under its own evaluation conditions than the 83\% pinch precision reported by AO-Finger.
+A frame-level evaluation across eight runs and 2,597 labelled samples produced 96.69\% accuracy, 96.48\% precision, 95.78\% recall and a 96.13\% F1-score for pinch-state classification. These results describe the tested frame-level observations and should not be interpreted as a user study or a cross-system benchmark.
 
 Overall, AirSketch demonstrates that a standard webcam combined with MediaPipe landmarks and deterministic geometric interaction rules can support a practical virtual drawing interface without specialized wearable sensing hardware. The system provides a lightweight foundation for future work involving adaptive gesture thresholds, multi-hand interaction, richer gesture vocabularies and more extensive user-centered evaluation.
 
@@ -754,99 +705,87 @@ Overall, AirSketch demonstrates that a standard webcam combined with MediaPipe l
 
 \bibitem{ao_finger}
 C. Xu, B. Zhou, G. Krishnan and S. Nayar,
-\texttt{}AO-Finger: Hands-free Fine-grained Finger Gesture Recognition via Acoustic-Optic Sensor Fusing,''
+``AO-Finger: Hands-free Fine-grained Finger Gesture Recognition via Acoustic-Optic Sensor Fusing,''
 in \emph{Proc. CHI Conference on Human Factors in Computing Systems (CHI)}, 2023,
 doi: 10.1145/3544548.3581264.
 
 \bibitem{omgbench}
 H. Chang, P. Ren, B. Zhang, D. Li, T. Han, H. Zhang, L. Xie,
 H. Chen and E. Yin,
-\texttt{}OMG-Bench: A New Challenging Benchmark for Skeleton-based Online Micro Hand Gesture Recognition,''
+``OMG-Bench: A New Challenging Benchmark for Skeleton-based Online Micro Hand Gesture Recognition,''
 2026.
 
 \bibitem{airwriting}
 H. Jand and S. Ranjan,
-\texttt{}Air Writing App with Real-Time Hand Tracking and Handwriting Recognition using Fingertip Detection and Drawing,''
+``Air Writing App with Real-Time Hand Tracking and Handwriting Recognition using Fingertip Detection and Drawing,''
 \emph{International Journal on Recent and Innovation Trends in Computing and Communication},
 vol. 11, no. 10, pp. 1147--1153, 2023.
 
 \bibitem{swathi}
 S. A. Swathi,
-\texttt{}Air Canvas Hand Tracking,''
+``Air Canvas Hand Tracking,''
 \emph{Journal of Emerging Technologies and Innovative Research},
 vol. 11, no. 11, 2024.
 
 \bibitem{mahmud}
 H. Mahmud, M. M. Morshed and Md. Kamrul Hasan,
-\texttt{}A Deep Learning-based Multimodal Depth-Aware Dynamic Hand Gesture Recognition System,''
+``A Deep Learning-based Multimodal Depth-Aware Dynamic Hand Gesture Recognition System,''
 2021.
 
 \bibitem{sharma}
 A. Sharma, A. Mittal, S. Singh and V. Awatramani,
-\texttt{}Hand Gesture Recognition using Image Processing and Feature Extraction Techniques,''
+``Hand Gesture Recognition using Image Processing and Feature Extraction Techniques,''
 \emph{Procedia Computer Science},
 vol. 173, pp. 181--190, 2020,
 doi: 10.1016/j.procs.2020.06.022.
 
 \bibitem{qi2024}
 J. Qi, L. Ma, Z. Cui and Y. Yu,
-\texttt{}Computer vision-based hand gesture recognition for human-robot interaction: a review,''
+``Computer vision-based hand gesture recognition for human-robot interaction: a review,''
 \emph{Complex \& Intelligent Systems},
 vol. 10, pp. 1581--1606, 2024,
 doi: 10.1007/s40747-023-01173-6.
 
-\bibitem{morajkar}
-A. Morajkar, A. M. James, M. Bagwe, A. S. James and A. Pavate,
-\texttt{}Hand gesture and voice-controlled mouse for physically challenged using computer vision,''
-\emph{Advanced Engineering Days},
-vol. 6, pp. 127--131, 2023.
-
 \bibitem{anithadevi2025}
 N. Anithadevi, S. Palanisamy, S. S. Rubini and S. Shrestha,
-\texttt{}MediaPipe-LSTM-Enhanced Framework for Real-Time Dynamic Sign Language Recognition in Inclusive Communication Systems,''
+``MediaPipe-LSTM-Enhanced Framework for Real-Time Dynamic Sign Language Recognition in Inclusive Communication Systems,''
 \emph{Engineering Reports}, 2025.
-
-\bibitem{quan}
-L. Quan, Q. Guo, X. Xie, S. Chen, X. Li and Y. Liu,
-\texttt{}Towards Understanding the Faults of JavaScript-Based Deep Learning Systems,''
-in \emph{Proc. IEEE/ACM International Conference on Automated Software Engineering (ASE)}, 2022,
-doi: 10.1145/3551349.3560427.
 
 \bibitem{vasavi}
 R. Vasavi, N. Rahul, A. Snigdha, K. J. Moses and S. V. Simha,
-\texttt{}Painting with Hand Gestures using MediaPipe,''
+``Painting with Hand Gestures using MediaPipe,''
 \emph{International Journal of Innovative Science and Research Technology},
 vol. 7, no. 12, 2022.
 
 \bibitem{moreira2026}
 J. Moreira,
-\texttt{}Dynamic LIBRAS Gesture Recognition via CNN over Spatiotemporal Matrix Representation,''
+``Dynamic LIBRAS Gesture Recognition via CNN over Spatiotemporal Matrix Representation,''
 arXiv:2603.25863, 2026.
 
 \bibitem{generative_airsketch}
 H. X. G. Lim, X. Cui, Y. S. Rawat and S.-N. Lim,
-\texttt{}AirSketch: Generative Motion to Sketch,''
+``AirSketch: Generative Motion to Sketch,''
 in \emph{Advances in Neural Information Processing Systems (NeurIPS)}, 2024,
 arXiv:2407.08906.
 
 \bibitem{virtualwrite}
 S. Barade, P. Kadam, P. Vedpathak and N. S. Bahirame,
-\texttt{}Virtual Write and Clear Application: A Gesture-based Drawing Tool using Mediapipe and OpenCV,''
+``Virtual Write and Clear Application: A Gesture-based Drawing Tool using Mediapipe and OpenCV,''
 \emph{International Journal for Multidisciplinary Research in Science, Engineering and Technology},
 vol. 8, no. 3, 2025,
 doi: 10.15680/IJMRSET.2025.0803129.
 
 \bibitem{virtualpainting}
 S. V. Tiwari, D. A. Vartak, V. R. Verma, A. I. Sayyed and S. Khatu,
-\texttt{}Virtual Hand Gesture Painting,''
+``Virtual Hand Gesture Painting,''
 2024.
 
 \bibitem{repo}
-Code-Hish, \texttt{}MajorProject: New\_Airsketch\_Codes,'' GitHub repository, 2026. [Online]. Available: \url{https://github.com/Code-Hish/MajorProject/tree/main/New_Airsketch_Codes}
+Code-Hish, ``MajorProject: New\_Airsketch\_Codes,'' GitHub repository, 2026. [Online]. Available: \url{https://github.com/Code-Hish/MajorProject/tree/main/New_Airsketch_Codes}
 
 \bibitem{mediapipe_docs}
 Google,
-\texttt{}MediaPipe Hands,''
+``MediaPipe Hands,''
 Google AI Edge.
 [Online]. Available:
 \url{https://developers.google.com/mediapipe/solutions/vision/hand_landmarker}
